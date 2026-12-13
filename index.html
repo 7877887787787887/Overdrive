@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Overdrive</title>
+<style>
+:root{color-scheme:dark;--cyan:#53f6ff;--pink:#ff3fd1;--panel:rgba(4,10,24,.84)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#030610;font-family:Inter,system-ui,sans-serif;color:white}
+canvas{display:block;width:100vw;height:100vh;touch-action:none}
+#hud{position:fixed;inset:0;pointer-events:none;padding:max(14px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left))}
+.brand{font-size:clamp(18px,3vw,32px);font-weight:900;letter-spacing:.18em;text-shadow:0 0 18px var(--cyan)}
+.stats{position:absolute;top:58px;left:16px;font:700 14px/1.7 ui-monospace,monospace;color:#bffcff}
+#speed{font-size:clamp(38px,7vw,72px);line-height:1}
+#help{position:absolute;top:16px;right:64px;text-align:right;font-size:12px;color:#b9c6df}
+button{border:1px solid rgba(255,255,255,.22);background:rgba(5,12,28,.72);color:#fff;backdrop-filter:blur(10px);font-weight:800}
+#menuBtn{pointer-events:auto;position:absolute;right:14px;top:14px;width:42px;height:42px;border-radius:12px}
+#mods{pointer-events:auto;position:absolute;right:14px;top:64px;width:min(310px,calc(100vw - 28px));padding:16px;border:1px solid rgba(83,246,255,.35);border-radius:18px;background:var(--panel);box-shadow:0 0 35px rgba(83,246,255,.12)}
+#mods.hidden{display:none}
+#mods h2{margin:0 0 12px;color:var(--cyan)}
+.row{display:grid;grid-template-columns:1fr 110px;align-items:center;gap:10px;margin:10px 0;font-size:13px}
+input,select{width:100%}
+input[type=range]{accent-color:var(--cyan)}
+.toggle{padding:8px;border-radius:9px}
+.toggle.on{border-color:var(--cyan);box-shadow:0 0 12px rgba(83,246,255,.25)}
+#mobile{display:none;position:absolute;inset:0;pointer-events:none}
+.pad{position:absolute;bottom:max(18px,env(safe-area-inset-bottom));display:grid;gap:10px;pointer-events:auto}
+.pad.left{left:16px;grid-template-columns:66px 66px}
+.pad.right{right:16px;grid-template-columns:74px 74px}
+.control{height:62px;border-radius:18px;font-size:20px;touch-action:none;user-select:none}
+.control.active{background:rgba(83,246,255,.3);border-color:var(--cyan)}
+.wide{grid-column:span 2}
+#notice{position:absolute;left:50%;top:14%;transform:translateX(-50%);padding:9px 14px;border-radius:999px;background:rgba(0,0,0,.55);opacity:0;transition:opacity .2s}
+@media (pointer:coarse),(max-width:800px){#mobile{display:block}#help{display:none}.stats{top:52px}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+  <div class="brand">OVERDRIVE</div>
+  <div class="stats"><div><span id="speed">0</span> MPH</div><div>BOOST <span id="boost">100</span>%</div><div>DIST <span id="distance">0</span> m</div></div>
+  <div id="help">W/↑ accelerate · S brake/reverse<br>A/D steer · Space jump · ↓ boost · R reset · M mods</div>
+  <button id="menuBtn" aria-label="Mod menu">☰</button>
+  <section id="mods" class="hidden">
+    <h2>MOD GARAGE</h2>
+    <div class="row"><label for="power">Engine power</label><input id="power" type="range" min="0.5" max="3" value="1" step=".1"></div>
+    <div class="row"><label for="grip">Grip</label><input id="grip" type="range" min=".2" max="2" value="1" step=".1"></div>
+    <div class="row"><label for="gravity">Gravity</label><input id="gravity" type="range" min=".3" max="2" value="1" step=".1"></div>
+    <div class="row"><label for="boostPower">Boost power</label><input id="boostPower" type="range" min=".5" max="4" value="1.5" step=".1"></div>
+    <div class="row"><span>Infinite boost</span><button class="toggle" id="infinite">OFF</button></div>
+    <div class="row"><span>Add ramp</span><button class="toggle" id="addRamp">PLACE</button></div>
+    <div class="row"><span>Clear ramps</span><button class="toggle" id="clearRamps">CLEAR</button></div>
+    <div class="row"><span>Performance</span><select id="quality"><option value="1">Sharp</option><option value=".75">Balanced</option><option value=".5">Fast</option></select></div>
+  </section>
+  <div id="mobile">
+    <div class="pad left"><button class="control" data-key="left">◀</button><button class="control" data-key="right">▶</button><button class="control wide" data-key="jump">JUMP</button></div>
+    <div class="pad right"><button class="control" data-key="forward">▲</button><button class="control" data-key="brake">BRAKE</button><button class="control wide" data-key="boost">BOOST</button></div>
+  </div>
+  <div id="notice"></div>
+</div>
+<script>
+'use strict';
+const c=document.querySelector('#game'),ctx=c.getContext('2d',{alpha:false});
+const ui={speed:document.querySelector('#speed'),boost:document.querySelector('#boost'),distance:document.querySelector('#distance'),mods:document.querySelector('#mods'),notice:document.querySelector('#notice')};
+const key={forward:false,brake:false,left:false,right:false,jump:false,boost:false};
+const car={x:0,y:0,z:0,v:0,vy:0,angle:0,roll:0,boost:100,onGround:true};
+const ramps=[{z:900,x:0,w:260,h:65},{z:2350,x:-220,w:220,h:85},{z:3650,x:230,w:240,h:100}];
+let power=1,grip=1,gravity=1,boostPower=1.5,infinite=false,quality=1,last=performance.now(),jumpLatch=false;
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function resize(){const dpr=Math.min(2,devicePixelRatio||1)*quality;c.width=Math.floor(innerWidth*dpr);c.height=Math.floor(innerHeight*dpr);ctx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',resize,{passive:true});resize();
+const map={ArrowUp:'forward',KeyW:'forward',ArrowDown:'boost',KeyS:'brake',ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right',Space:'jump'};
+addEventListener('keydown',e=>{if(map[e.code]){e.preventDefault();key[map[e.code]]=true}if(e.code==='KeyR')reset();if(e.code==='KeyM')ui.mods.classList.toggle('hidden')},{passive:false});
+addEventListener('keyup',e=>{if(map[e.code]){e.preventDefault();key[map[e.code]]=false}},{passive:false});
+document.querySelectorAll('[data-key]').forEach(b=>{const set=v=>{key[b.dataset.key]=v;b.classList.toggle('active',v)};b.addEventListener('pointerdown',e=>{e.preventDefault();b.setPointerCapture(e.pointerId);set(true)});b.addEventListener('pointerup',()=>set(false));b.addEventListener('pointercancel',()=>set(false))});
+document.querySelector('#menuBtn').onclick=()=>ui.mods.classList.toggle('hidden');
+for(const [id,setter] of [['power',v=>power=v],['grip',v=>grip=v],['gravity',v=>gravity=v],['boostPower',v=>boostPower=v]])document.querySelector('#'+id).oninput=e=>setter(+e.target.value);
+document.querySelector('#quality').onchange=e=>{quality=+e.target.value;resize()};
+document.querySelector('#infinite').onclick=e=>{infinite=!infinite;e.target.textContent=infinite?'ON':'OFF';e.target.classList.toggle('on',infinite)};
+document.querySelector('#addRamp').onclick=()=>{ramps.push({z:car.z+900,x:car.x,w:240,h:80});flash('Ramp placed 900 m ahead')};
+document.querySelector('#clearRamps').onclick=()=>{ramps.length=0;flash('Ramps cleared')};
+function flash(t){ui.notice.textContent=t;ui.notice.style.opacity=1;clearTimeout(flash.t);flash.t=setTimeout(()=>ui.notice.style.opacity=0,1300)}
+function reset(){Object.assign(car,{x:0,y:0,z:0,v:0,vy:0,angle:0,roll:0,boost:100,onGround:true});flash('Run reset')}
+function update(dt){
+  const accelerating=key.forward, braking=key.brake, boosting=key.boost&&(car.boost>0||infinite);
+  const engine=560*power, max=1250*power;
+  if(accelerating)car.v+=engine*dt;
+  if(braking)car.v-=780*dt;
+  if(boosting){car.v+=920*boostPower*dt;if(!infinite)car.boost=Math.max(0,car.boost-28*dt)}
+  else car.boost=Math.min(100,car.boost+9*dt);
+  car.v-=car.v*(car.onGround?.24:.04)*dt;
+  car.v=clamp(car.v,-260,max+(boosting?850*boostPower:0));
+  const steer=(key.right?1:0)-(key.left?1:0),steerScale=clamp(Math.abs(car.v)/180,0,1);
+  car.angle+=steer*1.75*steerScale*grip*dt*(car.v>=0?1:-1);
+  car.x+=Math.sin(car.angle)*car.v*dt;
+  car.z+=Math.cos(car.angle)*car.v*dt;
+  car.x=clamp(car.x,-780,780);
+  if(car.onGround){car.roll+=(steer*.24-car.roll)*Math.min(1,8*dt);if(key.jump&&!jumpLatch){car.vy=390;car.onGround=false}}
+  else{car.angle+=steer*1.15*dt;car.roll+=(steer*.65-car.roll)*Math.min(1,3*dt);car.vy-=980*gravity*dt;car.y+=car.vy*dt;if(car.y<=0){car.y=0;car.vy=0;car.onGround=true}}
+  jumpLatch=key.jump;
+  for(const r of ramps){const dz=r.z-car.z;if(car.onGround&&Math.abs(dz)<32&&Math.abs(car.x-r.x)<r.w/2&&car.v>180){car.vy=320+r.h*1.5;car.onGround=false}}
+  ui.speed.textContent=Math.round(Math.abs(car.v)*.19);ui.boost.textContent=Math.round(car.boost);ui.distance.textContent=Math.max(0,Math.round(car.z/10));
+}
+function project(wx,wy,wz){
+  const dx=wx-car.x,dz=wz-car.z;const ca=Math.cos(-car.angle),sa=Math.sin(-car.angle);const rx=dx*ca-dz*sa,rz=dx*sa+dz*ca;
+  if(rz<8)return null;const horizon=innerHeight*.34,f=innerHeight*1.05/rz;return{x:innerWidth/2+rx*f,y:horizon+(135+car.y-wy)*f,s:f,z:rz}
+}
+function polygon(points,fill,stroke){if(points.some(p=>!p))return;ctx.beginPath();ctx.moveTo(points[0].x,points[0].y);for(let i=1;i<points.length;i++)ctx.lineTo(points[i].x,points[i].y);ctx.closePath();ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.stroke()}}
+function draw(){
+  const w=innerWidth,h=innerHeight,grad=ctx.createLinearGradient(0,0,0,h);grad.addColorStop(0,'#08152f');grad.addColorStop(.42,'#5c1b78');grad.addColorStop(.421,'#110d24');grad.addColorStop(1,'#02040a');ctx.fillStyle=grad;ctx.fillRect(0,0,w,h);
+  ctx.fillStyle='#ff4eda';ctx.fillRect(0,h*.337,w,2);
+  for(let z=Math.floor(car.z/200)*200;z<car.z+6500;z+=200){
+    const p1=project(-820,0,z),p2=project(820,0,z),p3=project(820,0,z+200),p4=project(-820,0,z+200);
+    polygon([p1,p2,p3,p4],((z/200)&1)?'#0c1120':'#0a0e1a');
+    const l1=project(-360,1,z),l2=project(-340,1,z),l3=project(-340,1,z+110),l4=project(-360,1,z+110);polygon([l1,l2,l3,l4],'#26efff');
+    const r1=project(340,1,z),r2=project(360,1,z),r3=project(360,1,z+110),r4=project(340,1,z+110);polygon([r1,r2,r3,r4],'#ff35d5');
+    const m1=project(-10,1,z),m2=project(10,1,z),m3=project(10,1,z+95),m4=project(-10,1,z+95);polygon([m1,m2,m3,m4],'rgba(255,255,255,.7)');
+  }
+  const visible=ramps.map(r=>({r,p:project(r.x,r.h/2,r.z)})).filter(o=>o.p&&o.p.z<5500).sort((a,b)=>b.p.z-a.p.z);
+  for(const {r} of visible){const a=project(r.x-r.w/2,0,r.z-70),b=project(r.x+r.w/2,0,r.z-70),d=project(r.x-r.w/2,r.h,r.z+80),e=project(r.x+r.w/2,r.h,r.z+80);polygon([a,b,e,d],'#17314b','#53f6ff')}
+  ctx.save();ctx.translate(w/2,h*.76-car.y*.18);ctx.rotate(-car.roll);const cw=clamp(w*.1,70,145),ch=cw*.48;
+  ctx.shadowBlur=25;ctx.shadowColor=key.boost?'#ff3fd1':'#53f6ff';ctx.fillStyle='#070b16';ctx.strokeStyle='#53f6ff';ctx.lineWidth=3;ctx.beginPath();ctx.roundRect(-cw/2,-ch/2,cw,ch,12);ctx.fill();ctx.stroke();
+  ctx.fillStyle='#92fbff';ctx.fillRect(-cw*.3,-ch*.31,cw*.6,ch*.25);ctx.fillStyle=key.boost?'#fff':'#ff3fd1';ctx.fillRect(-cw*.34,ch*.32,cw*.18,5);ctx.fillRect(cw*.16,ch*.32,cw*.18,5);
+  if(key.boost){ctx.fillStyle='#70faff';ctx.beginPath();ctx.moveTo(-cw*.22,ch*.52);ctx.lineTo(-cw*.08,ch*1.25);ctx.lineTo(cw*.02,ch*.52);ctx.fill();ctx.fillStyle='#ff40d5';ctx.beginPath();ctx.moveTo(cw*.08,ch*.52);ctx.lineTo(cw*.22,ch*1.25);ctx.lineTo(cw*.32,ch*.52);ctx.fill()}ctx.restore();
+}
+function frame(t){const dt=Math.min(.033,(t-last)/1000);last=t;update(dt);draw();requestAnimationFrame(frame)}requestAnimationFrame(frame);
+</script>
+</body>
+</html>
